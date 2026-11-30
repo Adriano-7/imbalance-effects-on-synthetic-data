@@ -14,7 +14,7 @@ downstream classification task. We observed some degradation in utility across m
 ![Methodology](figs/methodology.jpg)
 
 Each dataset is split 80/20 (train/test). The training set is used to build imbalanced
-variants (imbalance ratios `IR ∈ {1, 3, 5, 7, 10, 20, 50, 100}`, 10 repetitions each) and
+variants (imbalance ratios `IR ∈ {1, 3, 5, 7, 10, 20, 50, 100}`, 5 repetitions each) and
 a **size-matched control** that keeps the original class balance isolating the effect of
 imbalance from that of data scarcity. Each variant trains five generators, which are
 sampled to produce balanced synthetic sets. 
