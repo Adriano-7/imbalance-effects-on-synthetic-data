@@ -1,6 +1,6 @@
 # Dataset Registry
 # This file defines all available datasets for the experiments
-# Each dataset must follow the convention of having train_*_ir_*_rep*.csv files and test.csv
+# Each dataset must follow the convention of having train_*_ir_*_rep*.csv files and test_rep*.csv files
 
 datasets:
   mammographic_mass:
@@ -12,7 +12,7 @@ datasets:
   monks:
     name: monks
     description: MONK's Problem 1 dataset for classification
-    target_column: "'class'"
+    target_column: class
     processed_path: data/processed/monks
     results_path: results/monks
   vote:
@@ -39,3 +39,9 @@ datasets:
     target_column: target
     processed_path: data/processed/monica
     results_path: results/monica
+  auto_mpg:
+    name: auto_mpg
+    description: Auto MPG dataset (OpenML 831) - binary classification of fuel efficiency
+    target_column: binaryClass
+    processed_path: data/processed/auto_mpg
+    results_path: results/auto_mpg
