@@ -109,6 +109,13 @@ def extract_dataset_info(filename: str):
     return info
 
 
+def resolve_test_path(train_path: Path) -> Path:
+    ## test set of each train file's repetition (test_rep{r}.csv)
+    rep = extract_dataset_info(train_path.name)['repetition_id']
+    per_rep = PROCESSED_PATH / f"test_rep{rep}.csv"
+    return per_rep
+
+
 def load_data(train_path: Path, test_path: Path):
     train_df = pd.read_csv(train_path)
     test_df = pd.read_csv(test_path)
@@ -176,7 +183,7 @@ def run_single_experiment(train_path: Path, test_path: Path, generator_name: str
 
         smote = SMOTE(
             sampling_strategy=sampling_strategy,
-            random_state=42,
+            random_state=RANDOM_STATE,
             k_neighbors=k_neighbors
         )
         X_res, y_res = smote.fit_resample(X_train, y_train)
@@ -335,14 +342,17 @@ def main(dataset_name: str = "mammographic_mass"):
     logger.info(f"  • Synthetic data: {SYNTHETIC_PATH}")
 
     start_time = time.time()
-    test_path = PROCESSED_PATH / "test.csv"
 
     train_paths = sorted(glob.glob(str(PROCESSED_PATH / "train_*.csv")))
     
     if not train_paths:
         logger.error(f"No training datasets found in {PROCESSED_PATH}")
         return
-    
+    missing_tests = {resolve_test_path(Path(p)) for p in train_paths if not resolve_test_path(Path(p)).exists()}
+    if missing_tests:
+        logger.error(f"Missing test sets: {sorted(t.name for t in missing_tests)}")
+        return
+
     n_datasets = len(train_paths)
     n_methods = len(GENERATORS_TO_TEST) + 1
     total_experiments = n_datasets * n_methods
@@ -374,7 +384,7 @@ def main(dataset_name: str = "mammographic_mass"):
             backend=config.execution.parallel.backend,
             verbose=10
         )(
-            delayed(process_single_dataset)(train_path, test_path, idx+1, n_datasets)
+            delayed(process_single_dataset)(train_path, resolve_test_path(train_path), idx+1, n_datasets)
             for idx, train_path in enumerate(train_paths)
         )
     finally:
