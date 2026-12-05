@@ -52,6 +52,7 @@ FIGURES_PATH = None
 SYNTHETIC_PATH = None
 REUSE_SYNTHETIC = False   # to re-evaluate the synthetic files already in SYNTHETIC_PATH
 TARGET_FEATURE = None
+MINORITY_LABEL = None     # class with fewer samples in the imbalanced train files
 
 RANDOM_STATE = config.experiment.random_state
 GENERATORS_TO_TEST = config.models.generators
@@ -140,10 +141,15 @@ def train_and_evaluate_classifier(train_df: pd.DataFrame, test_df: pd.DataFrame)
     y_pred = model.predict(X_test)
     y_prob = model.predict_proba(X_test)
     
-    pos_label_idx = 1 if 1 in model.classes_ else 0
+    # metrics are computed for the minority class, if the training data has none, its probability is 0
+    y_test_minority = (y_test == MINORITY_LABEL)
+    if MINORITY_LABEL in model.classes_:
+        minority_prob = y_prob[:, list(model.classes_).index(MINORITY_LABEL)]
+    else:
+        minority_prob = [0.0] * len(y_test)
 
     report = classification_report(y_test, y_pred, output_dict=True, zero_division=0)
-    minority_label_str = "1"
+    minority_label_str = str(MINORITY_LABEL)
 
     metrics = {
         "accuracy": report["accuracy"],
@@ -151,8 +157,8 @@ def train_and_evaluate_classifier(train_df: pd.DataFrame, test_df: pd.DataFrame)
         "f1_minority": report[minority_label_str]["f1-score"],
         "precision_minority": report[minority_label_str]["precision"],
         "recall_minority": report[minority_label_str]["recall"],
-        "roc_auc": roc_auc_score(y_test, y_prob[:, pos_label_idx]),
-        "pr_auc": average_precision_score(y_test, y_prob[:, pos_label_idx]),
+        "roc_auc": roc_auc_score(y_test_minority, minority_prob),
+        "pr_auc": average_precision_score(y_test_minority, minority_prob),
         "g_mean": geometric_mean_score(y_test, y_pred)
     }
     return metrics
@@ -321,7 +327,7 @@ class ProgressTracker:
 
 
 def setup_dataset_paths(dataset_name: str, timestamp: str, reuse_run: str = None):
-    global PROCESSED_PATH, RESULTS_PATH, TABLES_PATH, FIGURES_PATH, SYNTHETIC_PATH, REUSE_SYNTHETIC, TARGET_FEATURE
+    global PROCESSED_PATH, RESULTS_PATH, TABLES_PATH, FIGURES_PATH, SYNTHETIC_PATH, REUSE_SYNTHETIC, TARGET_FEATURE, MINORITY_LABEL
 
     # Load dataset configuration
     dataset_config = get_dataset_config(dataset_name)
@@ -334,6 +340,7 @@ def setup_dataset_paths(dataset_name: str, timestamp: str, reuse_run: str = None
     SYNTHETIC_PATH = SYNTHETIC_PATH_BASE / dataset_name / (reuse_run or f"run_{timestamp}")
     REUSE_SYNTHETIC = reuse_run is not None
     TARGET_FEATURE = dataset_config['target_column']
+    MINORITY_LABEL = pd.read_csv(PROCESSED_PATH / "train_imbalanced_ir_10_rep1.csv")[TARGET_FEATURE].value_counts().idxmin()
 
     if REUSE_SYNTHETIC and not SYNTHETIC_PATH.is_dir():
         raise ValueError(f"Synthetic run not found: {SYNTHETIC_PATH}")
@@ -357,6 +364,7 @@ def main(dataset_name: str = "mammographic_mass", reuse_run: str = None):
     logger.info(f"  • Processed data: {PROCESSED_PATH}")
     logger.info(f"  • Results path: {RESULTS_PATH}")
     logger.info(f"  • Synthetic data: {SYNTHETIC_PATH}")
+    logger.info(f"  • Minority class label: {MINORITY_LABEL}")
 
     start_time = time.time()
 
@@ -438,7 +446,7 @@ def main(dataset_name: str = "mammographic_mass", reuse_run: str = None):
         'strategy_': 'strategy'
     })
 
-    run_folder = TABLES_PATH / f"run_{timestamp}"
+    run_folder = TABLES_PATH / SYNTHETIC_PATH.name   # same id as the synthetic run
     run_folder.mkdir(exist_ok=True)
 
     results_df.to_csv(run_folder / "detailed_experiment_results.csv", index=False)
