@@ -14,12 +14,13 @@ import psutil
 import threading
 
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import classification_report, roc_auc_score
+from sklearn.metrics import classification_report, roc_auc_score, average_precision_score
 
 from synthcity.plugins import Plugins
 from synthcity.plugins.core.dataloader import GenericDataLoader
 
 from imblearn.over_sampling import SMOTE
+from imblearn.metrics import geometric_mean_score
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -49,6 +50,7 @@ RESULTS_PATH = None
 TABLES_PATH = None
 FIGURES_PATH = None
 SYNTHETIC_PATH = None
+REUSE_SYNTHETIC = False   # to re-evaluate the synthetic files already in SYNTHETIC_PATH
 TARGET_FEATURE = None
 
 RANDOM_STATE = config.experiment.random_state
@@ -149,7 +151,9 @@ def train_and_evaluate_classifier(train_df: pd.DataFrame, test_df: pd.DataFrame)
         "f1_minority": report[minority_label_str]["f1-score"],
         "precision_minority": report[minority_label_str]["precision"],
         "recall_minority": report[minority_label_str]["recall"],
-        "roc_auc": roc_auc_score(y_test, y_prob[:, pos_label_idx])
+        "roc_auc": roc_auc_score(y_test, y_prob[:, pos_label_idx]),
+        "pr_auc": average_precision_score(y_test, y_prob[:, pos_label_idx]),
+        "g_mean": geometric_mean_score(y_test, y_pred)
     }
     return metrics
 
@@ -161,6 +165,15 @@ def run_single_experiment(train_path: Path, test_path: Path, generator_name: str
 
     if generator_name.lower() == 'baseline':
         results = train_and_evaluate_classifier(train_df, test_df)
+
+    elif REUSE_SYNTHETIC:
+        ## no generator training: read the synthetic file saved by the original run (missing file -> error -> row dropped, as before)
+        synth_filename = f"{train_path.stem}_synthetic_{generator_name}.csv"
+        balanced_train_df = pd.read_csv(SYNTHETIC_PATH / synth_filename)
+        if generator_name.lower() == 'smote':
+            k_neighbors = min(5, int(train_df[TARGET_FEATURE].value_counts().min()) - 1)
+
+        results = train_and_evaluate_classifier(balanced_train_df, test_df)
 
     elif generator_name.lower() == 'smote':
         X_train = train_df.drop(columns=[TARGET_FEATURE])
@@ -307,8 +320,8 @@ class ProgressTracker:
         print(f"\rProgress: [{bar}] {percent:5.1f}% ({self.completed}/{self.total_datasets}) | ETA: {eta}   ", end='', flush=True)
 
 
-def setup_dataset_paths(dataset_name: str, timestamp: str):
-    global PROCESSED_PATH, RESULTS_PATH, TABLES_PATH, FIGURES_PATH, SYNTHETIC_PATH, TARGET_FEATURE
+def setup_dataset_paths(dataset_name: str, timestamp: str, reuse_run: str = None):
+    global PROCESSED_PATH, RESULTS_PATH, TABLES_PATH, FIGURES_PATH, SYNTHETIC_PATH, REUSE_SYNTHETIC, TARGET_FEATURE
 
     # Load dataset configuration
     dataset_config = get_dataset_config(dataset_name)
@@ -318,8 +331,12 @@ def setup_dataset_paths(dataset_name: str, timestamp: str):
     RESULTS_PATH = BASE_PATH / dataset_config['results_path']
     TABLES_PATH = RESULTS_PATH / "tables"
     FIGURES_PATH = RESULTS_PATH / "figures"
-    SYNTHETIC_PATH = SYNTHETIC_PATH_BASE / dataset_name / f"run_{timestamp}"
+    SYNTHETIC_PATH = SYNTHETIC_PATH_BASE / dataset_name / (reuse_run or f"run_{timestamp}")
+    REUSE_SYNTHETIC = reuse_run is not None
     TARGET_FEATURE = dataset_config['target_column']
+
+    if REUSE_SYNTHETIC and not SYNTHETIC_PATH.is_dir():
+        raise ValueError(f"Synthetic run not found: {SYNTHETIC_PATH}")
 
     # Create directories
     SYNTHETIC_PATH.mkdir(parents=True, exist_ok=True)
@@ -327,11 +344,11 @@ def setup_dataset_paths(dataset_name: str, timestamp: str):
     FIGURES_PATH.mkdir(parents=True, exist_ok=True)
 
 
-def main(dataset_name: str = "mammographic_mass"):
+def main(dataset_name: str = "mammographic_mass", reuse_run: str = None):
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     # Setup paths for this dataset
-    setup_dataset_paths(dataset_name, timestamp)
+    setup_dataset_paths(dataset_name, timestamp, reuse_run)
 
     logger.info(f"Experimental Pipeline - Dataset: {dataset_name}")
 
@@ -406,6 +423,8 @@ def main(dataset_name: str = "mammographic_mass"):
         {
             'f1_minority': ['mean', 'std'],
             'roc_auc': ['mean', 'std'],
+            'pr_auc': ['mean', 'std'],
+            'g_mean': ['mean', 'std'],
             'recall_minority': ['mean', 'std'],
             'precision_minority': ['mean', 'std']
         }
@@ -468,6 +487,13 @@ def parse_arguments():
     )
 
     parser.add_argument(
+        "--reuse-run",
+        type=str,
+        default=None,
+        help="Existing synthetic run folder (e.g. run_20261130_015544) to re-evaluate without training the generators, needs single --dataset"
+    )
+
+    parser.add_argument(
         "--list-datasets",
         action="store_true",
         help="List all available datasets and exit"
@@ -492,6 +518,10 @@ if __name__ == "__main__":
         sys.exit(0)
 
     # Run experiments on specified dataset(s)
+    if args.reuse_run and args.dataset.lower() == "all":
+        print("--reuse-run needs a single --dataset (run folders are per dataset)")
+        sys.exit(1)
+
     if args.dataset.lower() == "all":
         logger.info("Running experiments on all datasets...")
         available_datasets = list_available_datasets()
@@ -509,7 +539,7 @@ if __name__ == "__main__":
     else:
         # Run on single dataset
         try:
-            main(args.dataset)
+            main(args.dataset, args.reuse_run)
         except ValueError as e:
             logger.error(f"{e}")
             print("\nUse --list-datasets to see available datasets")
